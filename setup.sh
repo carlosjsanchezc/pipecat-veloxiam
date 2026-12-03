@@ -37,6 +37,8 @@ PORT="${PIPECAT_PORT:-8000}"
 LABEL="com.veloxiam.pipecat"
 SERVICE_NAME="pipecat-veloxiam"
 OS="$(uname -s)"
+# En servidores corriendo como root muchas veces no hay sudo instalado.
+if [[ $EUID -eq 0 ]]; then SUDO=""; else SUDO="sudo"; fi
 
 c_info()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 c_ok()    { printf '\033[1;32m✔\033[0m  %s\n' "$*"; }
@@ -91,7 +93,7 @@ install_python() {
     fi
   elif [[ "$OS" == "Linux" ]] && command -v apt-get >/dev/null 2>&1; then
     c_info "Intentando instalar python${PY_VERSION} con apt (pide sudo)…"
-    if sudo apt-get update -y && sudo apt-get install -y python${PY_VERSION} python${PY_VERSION}-venv python${PY_VERSION}-dev; then
+    if $SUDO apt-get update -y && $SUDO apt-get install -y python${PY_VERSION} python${PY_VERSION}-venv python${PY_VERSION}-dev; then
       return
     fi
     c_warn "apt no tiene python${PY_VERSION}; uso uv."
@@ -131,9 +133,32 @@ setup_venv() {
   c_info "Instalando dependencias (requirements.txt)…"
   "$VENV/bin/python" -m pip install --upgrade pip wheel >/dev/null
   "$VENV/bin/python" -m pip install -r "$APP_DIR/requirements.txt"
-  "$VENV/bin/python" -c 'import pipecat, fastapi, uvicorn' \
+  if [[ "$OS" == "Linux" ]]; then fix_opencv_linux; fi
+  "$VENV/bin/python" -c 'import pipecat, fastapi, uvicorn, cv2' \
     || die "Las dependencias no importan bien; revisa la salida de pip."
   c_ok "Dependencias listas ($("$VENV/bin/python" --version))"
+}
+
+# Pipecat (SmallWebRTC) importa cv2. La rueda opencv-python necesita libGL, que
+# un servidor sin escritorio no trae ("ImportError: libGL.so.1"). En Linux se
+# cambia por opencv-python-headless (mismo módulo cv2, sin GUI) y, si aún falla,
+# se instalan las librerías de sistema con apt.
+fix_opencv_linux() {
+  local py="$VENV/bin/python" ver
+  if "$py" -m pip show opencv-python >/dev/null 2>&1; then
+    ver="$("$py" -m pip show opencv-python | awk '/^Version:/{print $2}')"
+    c_info "Cambiando opencv-python por opencv-python-headless ${ver} (servidor sin GUI)…"
+    "$py" -m pip uninstall -y opencv-python >/dev/null
+    "$py" -m pip install "opencv-python-headless==${ver}" >/dev/null \
+      || "$py" -m pip install opencv-python-headless >/dev/null
+  fi
+  "$py" -c 'import cv2' 2>/dev/null && return 0
+  if command -v apt-get >/dev/null 2>&1; then
+    c_info "Instalando librerías de sistema para OpenCV (libgl1, libglib2.0-0)…"
+    $SUDO apt-get update -y >/dev/null
+    $SUDO apt-get install -y libgl1 libglib2.0-0 >/dev/null || true
+  fi
+  "$py" -c 'import cv2' 2>/dev/null || c_warn "cv2 sigue sin importar; revisa: $py -c 'import cv2'"
 }
 
 # ----------------------------------------------------------------------------
@@ -220,10 +245,10 @@ StandardError=append:$LOG_FILE
 WantedBy=multi-user.target
 EOF
   mkdir -p "$LOG_DIR"
-  sudo mv "$tmp" "$UNIT"
-  sudo chmod 644 "$UNIT"
-  sudo systemctl daemon-reload
-  sudo systemctl enable "$SERVICE_NAME" >/dev/null
+  $SUDO mv "$tmp" "$UNIT"
+  $SUDO chmod 644 "$UNIT"
+  $SUDO systemctl daemon-reload
+  $SUDO systemctl enable "$SERVICE_NAME" >/dev/null
 }
 
 nohup_running() { [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; }
@@ -249,7 +274,7 @@ start_service() {
       ;;
     systemd)
       write_systemd
-      sudo systemctl restart "$SERVICE_NAME"
+      $SUDO systemctl restart "$SERVICE_NAME"
       ;;
     nohup)
       cd "$APP_DIR"
@@ -267,7 +292,7 @@ stop_service() {
     launchd)
       launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || { [[ -f "$PLIST" ]] && launchctl unload "$PLIST" 2>/dev/null; } || true ;;
     systemd)
-      [[ -f "$UNIT" ]] && sudo systemctl stop "$SERVICE_NAME" || true ;;
+      [[ -f "$UNIT" ]] && $SUDO systemctl stop "$SERVICE_NAME" || true ;;
     nohup)
       if nohup_running; then kill "$(cat "$PID_FILE")"; sleep 1; fi
       rm -f "$PID_FILE" ;;
@@ -306,7 +331,7 @@ uninstall_service() {
   stop_service quiet
   case "$(service_mode)" in
     launchd) rm -f "$PLIST" ;;
-    systemd) if [[ -f "$UNIT" ]]; then sudo systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true; sudo rm -f "$UNIT"; sudo systemctl daemon-reload; fi ;;
+    systemd) if [[ -f "$UNIT" ]]; then $SUDO systemctl disable "$SERVICE_NAME" >/dev/null 2>&1 || true; $SUDO rm -f "$UNIT"; $SUDO systemctl daemon-reload; fi ;;
   esac
   c_ok "Servicio eliminado (.venv y .env se conservan)"
 }
