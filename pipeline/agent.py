@@ -31,7 +31,7 @@ from pipecat.services.settings import TTSSettings
 from pipecat.transcriptions.language import Language
 
 from pipeline.audio_clip import AudioClipEndFrame, load_audio_clip
-from pipeline.lang import base_code, pick_turn_language
+from pipeline.lang import LanguageSwitcher, base_code
 from pipeline.release import begin_release
 
 _PLACEHOLDER_RE = re.compile(r"//[^/]+//")
@@ -297,6 +297,8 @@ class NestJSAgentProcessor(FrameProcessor):
         # el que tiene ahora Cartesia (arranca con el de la llamada).
         self._language = base_code(language)
         self._tts_language = self._language
+        # Histéresis del cambio de idioma por lo que detecta Deepgram (pipeline/lang.py).
+        self._lang_switcher = LanguageSwitcher()
         self._pending = None
         # True desde que se pide la respuesta a Veloxiam hasta que se encola al
         # TTS: una interrupción en ese tramo no corta nada audible.
@@ -385,8 +387,8 @@ class NestJSAgentProcessor(FrameProcessor):
         conf_pct = f"{confidence * 100:.0f}%" if confidence is not None else "?"
         words_by_lang = self._session.turn_language_words
         self._session.turn_language_words = type(words_by_lang)()
-        turn_language = pick_turn_language(words_by_lang, self._language)
-        if turn_language and turn_language != self._language:
+        turn_language = self._lang_switcher.observe(words_by_lang, self._language)
+        if turn_language:
             logger.info(
                 f"[idioma] {self._language} → {turn_language} "
                 f"(palabras={dict(words_by_lang)}) session={self._session.id}"
