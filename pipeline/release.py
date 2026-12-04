@@ -52,12 +52,20 @@ async def _release_watchdog(session, max_sec: float) -> None:
         await _finish_release(session, getattr(session, "release_reason", "timeout"))
 
 
-def _transfer_execute_url() -> Optional[str]:
-    """URL para que Veloxiam ejecute el transfer tras la despedida TTS."""
-    explicit = (os.getenv("TRANSFER_EXECUTE_URL") or "").strip()
-    if explicit:
-        return explicit
-    llm = (os.getenv("LLM_RESPONSE_URL") or "").strip()
+def _transfer_execute_url(session=None) -> Optional[str]:
+    """URL para que el backend ejecute el transfer tras la despedida TTS.
+
+    Si la llamada trae su propio llmUrl (p. ej. Blazestate), el transfer va a ese mismo backend.
+    """
+    default_llm = (os.getenv("LLM_RESPONSE_URL") or "").strip()
+    llm = (getattr(session, "llm_url", "") or "").strip()
+    # resolve_llm_url devuelve LLM_RESPONSE_URL cuando no llega llmUrl: en ese
+    # caso la llamada no trae backend propio y TRANSFER_EXECUTE_URL sigue mandando.
+    if not llm or llm == default_llm:
+        explicit = (os.getenv("TRANSFER_EXECUTE_URL") or "").strip()
+        if explicit:
+            return explicit
+        llm = default_llm
     if not llm:
         return None
     # .../llm-response → .../transfer-execute
@@ -72,7 +80,7 @@ async def notify_transfer_execute(session) -> None:
         return
     session.transfer_notified = True
 
-    url = _transfer_execute_url()
+    url = _transfer_execute_url(session)
     http = getattr(session, "http_client", None)
     if not url or http is None:
         logger.warning(

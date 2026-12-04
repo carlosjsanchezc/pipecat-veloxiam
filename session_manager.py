@@ -52,6 +52,8 @@ class CallSession:
         self.transfer_notified = False
         self.transfer_meta: dict = {}
         self.http_client = None
+        # llm-response del backend de esta llamada (vacío = LLM_RESPONSE_URL).
+        self.llm_url = ""
         # Clip de audio (audiofile de Veloxiam) encolado y aún sin terminar.
         self.audio_clip_pending = False
 

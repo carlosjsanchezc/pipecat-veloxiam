@@ -21,6 +21,24 @@ def default_deepgram_model() -> str:
     return (os.getenv("DEEPGRAM_MODEL") or "nova-3").strip()
 
 
+def resolve_llm_url(value: Optional[str]) -> str:
+    """URL llm-response de esta llamada: la que manda el backend (llmUrl) o LLM_RESPONSE_URL.
+
+    Permite que un mismo Pipecat sirva a varios backends (Veloxiam, Blazestate...).
+    Si LLM_URL_ALLOWED_PREFIXES está definido (lista separada por comas), solo se aceptan
+    URLs que empiecen por uno de esos prefijos; si no, se usa LLM_RESPONSE_URL.
+    """
+    default = (os.getenv("LLM_RESPONSE_URL") or "").strip()
+    url = (value or "").strip()
+    if not url or not url.startswith(("http://", "https://")):
+        return default
+    allowed = [p.strip() for p in (os.getenv("LLM_URL_ALLOWED_PREFIXES") or "").split(",") if p.strip()]
+    if allowed and not any(url.startswith(p) for p in allowed):
+        logger.warning(f"[config] llmUrl {url!r} no permitido — usando LLM_RESPONSE_URL")
+        return default
+    return url
+
+
 def resolve_language(value: Optional[str]) -> str:
     """Idioma pedido al iniciar la llamada, o DEFAULT_LANGUAGE si falta o no es válido."""
     code = (value or "").strip()
@@ -54,6 +72,10 @@ class BotConfig:
     is_ia_content: bool = False
     # Outbound: chatId para mantener el historial de la conversación.
     chat_id: str = ""
+    # Endpoint llm-response del backend que inició la llamada (vacío = LLM_RESPONSE_URL).
+    llm_url: str = ""
+    # Clave de Cartesia del negocio (la pide al backend al empezar; vacío = CARTESIA_API_KEY).
+    cartesia_api_key: str = ""
 
     @classmethod
     def from_request(cls, data: dict) -> "BotConfig":
@@ -66,4 +88,5 @@ class BotConfig:
             deepgram_model=data.get("deepgramModel") or default_deepgram_model(),
             tenant_id=data.get("tenantId", "default"),
             greeting=data.get("greeting", "Hola, ¿cómo estás?"),
+            llm_url=resolve_llm_url(data.get("llmUrl")),
         )

@@ -38,7 +38,7 @@ from pipeline.config import BotConfig
 from pipeline.greeting import GreetingBargeInGate, GreetingCompleteTap, begin_greeting
 from pipeline.release import CallReleaseTap
 from pipeline.stt import AudioInputTap, PipelineErrorTap, TranscriptionTap, create_stt
-from pipeline.tts import create_tts
+from pipeline.tts import create_tts, load_tenant_voice
 from pipeline.tts_buffer import TTSJitterBuffer, TTSUnderrunMonitor
 from pipeline.vad import create_telnyx_vad_analyzer, create_user_aggregator_params
 
@@ -57,7 +57,7 @@ async def run_telnyx_call(
 
     Bloquea hasta stop de Telnyx, cuelgue o cancelación.
     """
-    llm_url = os.environ["LLM_RESPONSE_URL"]
+    llm_url = cfg.llm_url or os.environ["LLM_RESPONSE_URL"]
 
     start = await _read_telnyx_start(websocket)
     if not start:
@@ -97,6 +97,7 @@ async def run_telnyx_call(
     )
 
     stt = create_stt(cfg, sample_rate=TELNYX_SAMPLE_RATE)
+    await load_tenant_voice(cfg, http, llm_url, call_control_id)
     tts = create_tts(cfg, sample_rate=TELNYX_SAMPLE_RATE)
     vad = create_telnyx_vad_analyzer()
     logger.info(f"[telnyx] STT/TTS/VAD/SmartTurn creados — session={session.id}")

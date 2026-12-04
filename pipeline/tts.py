@@ -26,11 +26,11 @@ def create_tts(cfg: BotConfig, sample_rate: int = 16000) -> CartesiaTTSService:
     logger.info(
         f"[Cartesia] TTS init — bot_id={cfg.bot_id} voice_id={cfg.voice_id} "
         f"model={cfg.cartesia_model} lang={to_language(cfg.language)} "
-        f"sample_rate={sample_rate}"
+        f"sample_rate={sample_rate} key={'negocio' if cfg.cartesia_api_key else 'global'}"
     )
 
     return CartesiaTTSService(
-        api_key=os.environ["CARTESIA_API_KEY"],
+        api_key=cfg.cartesia_api_key or os.environ["CARTESIA_API_KEY"],
         voice_id=cfg.voice_id,
         model=cfg.cartesia_model,
         sample_rate=sample_rate,
@@ -39,3 +39,39 @@ def create_tts(cfg: BotConfig, sample_rate: int = 16000) -> CartesiaTTSService:
         cartesia_version="2026-03-01",
         params=CartesiaTTSService.InputParams(language=to_language(cfg.language)),
     )
+
+
+def voice_config_url(llm_url: str) -> str:
+    """.../voice/llm-response -> .../voice/voice-config (mismo backend que inició la llamada)."""
+    url = (llm_url or "").strip()
+    if not url.endswith("/llm-response"):
+        return ""
+    return url[: -len("llm-response")] + "voice-config"
+
+
+async def load_tenant_voice(cfg: BotConfig, http, llm_url: str, call_id: str = "") -> None:
+    """Pide al backend la clave de Cartesia del negocio (y su voz) con x-bot-id.
+
+    La clave no viaja en la URL del stream (Telnyx la vería). Si el backend no tiene
+    este endpoint (p. ej. Veloxiam) o falla, se sigue con CARTESIA_API_KEY del .env.
+    """
+    url = voice_config_url(llm_url)
+    if not url or http is None:
+        return
+    try:
+        resp = await http.post(url, headers={"x-bot-id": cfg.bot_id}, json={"callId": call_id}, timeout=5.0)
+        if resp.status_code != 200:
+            logger.info(f"[Cartesia] voice-config {resp.status_code} — clave global")
+            return
+        data = resp.json() or {}
+        key = (data.get("cartesiaApiKey") or "").strip()
+        if key:
+            cfg.cartesia_api_key = key
+        voice = (data.get("voiceId") or "").strip()
+        if voice:
+            cfg.voice_id = voice
+        model = (data.get("cartesiaModel") or "").strip()
+        if model:
+            cfg.cartesia_model = model
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"[Cartesia] voice-config falló ({e}) — clave global")

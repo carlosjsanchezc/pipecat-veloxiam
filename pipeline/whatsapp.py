@@ -34,7 +34,7 @@ from pipeline.stt import (
     UserSpeechTap,
     create_stt,
 )
-from pipeline.tts import create_tts
+from pipeline.tts import create_tts, load_tenant_voice
 from pipeline.tts_buffer import TTSJitterBuffer, TTSUnderrunMonitor
 from pipeline.vad import create_user_aggregator_params, create_whatsapp_vad_analyzer
 
@@ -49,7 +49,7 @@ async def run_whatsapp_call(
     cfg: BotConfig,
 ):
     """Construye y ejecuta el pipeline WhatsApp/WebRTC para una llamada conectada."""
-    llm_url = os.environ["LLM_RESPONSE_URL"]
+    llm_url = cfg.llm_url or os.environ["LLM_RESPONSE_URL"]
     logger.info(
         f"[whatsapp] Construyendo pipeline — session={session.id} "
         f"stt_model={cfg.deepgram_model} tts_model={cfg.cartesia_model} "
@@ -58,6 +58,7 @@ async def run_whatsapp_call(
 
     # STT/TTS sin sample_rate explícito: usan 16 kHz por defecto (create_stt/create_tts).
     stt = create_stt(cfg)
+    await load_tenant_voice(cfg, http, llm_url)
     tts = create_tts(cfg)
     vad = create_whatsapp_vad_analyzer()
     logger.info(f"[whatsapp] STT/TTS/VAD/SmartTurn creados — session={session.id}")

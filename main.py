@@ -29,7 +29,7 @@ from pipecat.frames.frames import TTSSpeakFrame
 from pipecat.transports.smallwebrtc.connection import IceServer, SmallWebRTCConnection
 
 from pipeline.whatsapp import run_whatsapp_call
-from pipeline.config import BotConfig, resolve_language
+from pipeline.config import BotConfig, resolve_language, resolve_llm_url
 from pipeline.telnyx import run_telnyx_call
 from session_manager import SessionManager
 
@@ -129,6 +129,7 @@ async def start_call(data: dict):
         tenant_id=cfg.tenant_id,
         phone_number=data.get("phoneNumber", "unknown"),
     )
+    session.llm_url = cfg.llm_url
     asyncio.create_task(_run_and_cleanup(connection, session, cfg))
 
     return {
@@ -279,6 +280,7 @@ async def telnyx_stream(websocket: WebSocket):
         greeting=q.get("greeting", "Hola, gracias por llamar. ¿En qué puedo ayudarte?"),
         is_ia_content=is_ia_content,
         chat_id=chat_id,
+        llm_url=resolve_llm_url(q.get("llmUrl")),
     )
     session = sessions.create(
         call_id=call_id or bot_id,
@@ -286,6 +288,7 @@ async def telnyx_stream(websocket: WebSocket):
         tenant_id=bot_id,
         phone_number=q.get("from", "unknown"),
     )
+    session.llm_url = cfg.llm_url
     # Outbound: usar el chatId provisto como sessionId para continuar el historial.
     if chat_id:
         session.id = chat_id
